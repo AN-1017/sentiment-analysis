@@ -21,7 +21,7 @@ sample = pd.concat(parts).sample(frac=1, random_state=SEED).reset_index(drop=Tru
 sample.insert(0, "item_no", range(1, len(sample) + 1))
 
 out = root / "annotation"; out.mkdir(exist_ok=True)
-sample[["item_no", "review_id", "Sentiment", "Rating", "Recommended IND"]].to_csv(out / "annotation_key.csv", index=False)
-sample[["item_no", "review_id", "Review_text"]].to_csv(out / "annotation_items.csv", index=False)
+sample[["item_no", "review_id", "Sentiment", "Rating", "Recommended IND"]].to_csv(out / "annotation_key.csv", index=False, lineterminator="\n")
+sample[["item_no", "review_id", "Review_text"]].to_csv(out / "annotation_items.csv", index=False, lineterminator="\n")
 print(sample.Sentiment.value_counts().to_dict(), "| neutral recommended:",
       sample.loc[sample.Sentiment == "neutral", "Recommended IND"].value_counts().to_dict())
