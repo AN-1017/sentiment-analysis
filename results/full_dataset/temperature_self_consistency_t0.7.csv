@@ -1,0 +1,4 @@
+id,comparison,macro_f1_A,macro_f1_B,difference_B_minus_A,CI_95_low,CI_95_high,p_two_sided,p_holm,significant_holm_0_05
+C1 (primary),Single call at T=0.7 vs majority of 5 at T=0.7,0.63006399,0.63143306,0.00136907,-0.00071890,0.00349424,0.20087991,0.40175982,False
+C2,Exp-01b (T=0) vs majority of 5 at T=0.7,0.63011560,0.63143306,0.00131746,-0.00078335,0.00340078,0.21647835,0.40175982,False
+C3,Exp-05 (T=0) vs majority of 5 at T=0.7,0.62954355,0.63143306,0.00188951,-0.00019297,0.00401225,0.07529247,0.22587741,False
