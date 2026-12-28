@@ -1,3 +1,6 @@
 .venv*/
 .venv*/
 .env
+*.before_retry.csv
+data/*_first500_*
+__pycache__/
