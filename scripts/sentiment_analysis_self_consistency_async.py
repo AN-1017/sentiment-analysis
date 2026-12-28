@@ -7,20 +7,27 @@ is determined by majority vote across the five results.
 
 Usage:
     python sentiment_analysis_self_consistency_async.py <csv_path> [--env-file <path>] [--concurrency <n>]
+        [--temperature <t>] [--limit <n>]
+
+--temperature defaults to 0, which reproduces the original exp-05 run. A non-zero
+temperature (revision: 0.7) samples diverse answers, as self-consistency intends.
+--limit runs only the first n reviews (a pilot to check cost and speed).
 
 The input CSV must contain:
     - Review_text   : the review text to analyse
     - Sentiment     : the ground-truth label (good / neutral / poor)
 
-Outputs (written alongside the input CSV):
-    - <base>_self_consistency_results_<timestamp>.csv
-    - <base>_self_consistency_metrics_<timestamp>.md
+Outputs (written alongside the input CSV; <tag> is empty at temperature 0,
+otherwise e.g. "_t0.7", plus "_first<n>" for a pilot):
+    - <base>_self_consistency<tag>_results_<timestamp>.csv
+    - <base>_self_consistency<tag>_metrics_<timestamp>.md
 """
 
 import argparse
 import asyncio
 import operator
 import os
+import sys
 from collections import Counter
 from datetime import datetime
 from typing import Annotated, List, Optional
@@ -89,8 +96,14 @@ def _build_graph(llm: ChatOpenAI):
 
 # ── Checkpoint helpers ─────────────────────────────────────────────────────────
 
-def _checkpoint_path(csv_path: str) -> str:
-    return os.path.splitext(csv_path)[0] + "_self_consistency_checkpoint.csv"
+def _run_tag(temperature: float, limit: Optional[int]) -> str:
+    tag = "" if temperature == 0 else f"_t{temperature:g}"
+    return tag + (f"_first{limit}" if limit else "")
+
+
+def _checkpoint_path(csv_path: str, tag: str = "") -> str:
+    # Tagged so a temperature-0.7 run never resumes from a temperature-0 checkpoint.
+    return os.path.splitext(csv_path)[0] + f"_self_consistency{tag}_checkpoint.csv"
 
 
 def _load_checkpoint(path: str) -> dict:
@@ -161,7 +174,7 @@ async def _run_concurrent(graph, inputs: list, concurrency: int, done: dict, che
 
 # ── Metrics markdown builder ───────────────────────────────────────────────────
 
-def _build_metrics_md(df: pd.DataFrame, csv_path: str) -> str:
+def _build_metrics_md(df: pd.DataFrame, csv_path: str, temperature: float = 0.0) -> str:
     y_true = df["Sentiment"]
     y_pred = df["final_sentiment"]
 
@@ -175,7 +188,8 @@ def _build_metrics_md(df: pd.DataFrame, csv_path: str) -> str:
         "",
         f"**Run:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  ",
         f"**Input:** `{csv_path}`  ",
-        f"**Total reviews:** {len(df)}",
+        f"**Total reviews:** {len(df)}  ",
+        f"**Model:** `gpt-4o-mini` · **Temperature:** `{temperature:g}` · **Max tokens:** `1024`",
         "",
         "## Design",
         "",
@@ -239,7 +253,8 @@ def _build_metrics_md(df: pd.DataFrame, csv_path: str) -> str:
 
 # ── Pipeline entry point ───────────────────────────────────────────────────────
 
-def run(csv_path: str, env_file: Optional[str] = None, concurrency: int = 20) -> pd.DataFrame:
+def run(csv_path: str, env_file: Optional[str] = None, concurrency: int = 20,
+        temperature: float = 0.0, limit: Optional[int] = None) -> pd.DataFrame:
     if env_file:
         load_dotenv(env_file, override=True)
     else:
@@ -250,14 +265,17 @@ def run(csv_path: str, env_file: Optional[str] = None, concurrency: int = 20) ->
     missing = {"Review_text", "Sentiment"} - set(df.columns)
     if missing:
         raise ValueError(f"Input CSV is missing required columns: {missing}")
+    if limit:
+        df = df.head(limit)
 
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0, max_tokens=1024)
+    llm = ChatOpenAI(model="gpt-4o-mini", temperature=temperature, max_tokens=1024)
     graph = _build_graph(llm)
 
-    chk_path = _checkpoint_path(csv_path)
+    tag = _run_tag(temperature, limit)
+    chk_path = _checkpoint_path(csv_path, tag)
     done = _load_checkpoint(chk_path)
 
-    print(f"Processing {len(df)} reviews with concurrency={concurrency}...", flush=True)
+    print(f"Processing {len(df)} reviews with concurrency={concurrency}, temperature={temperature:g}...", flush=True)
     inputs = [{"review_text": str(text)} for text in df["Review_text"]]
 
     results_list, errors = asyncio.run(_run_concurrent(graph, inputs, concurrency, done, chk_path))
@@ -275,14 +293,15 @@ def run(csv_path: str, env_file: Optional[str] = None, concurrency: int = 20) ->
 
     base = os.path.splitext(csv_path)[0]
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    results_path = f"{base}_self_consistency_results_{timestamp}.csv"
-    metrics_path = f"{base}_self_consistency_metrics_{timestamp}.md"
+    results_path = f"{base}_self_consistency{tag}_results_{timestamp}.csv"
+    metrics_path = f"{base}_self_consistency{tag}_metrics_{timestamp}.md"
 
     final_df.to_csv(results_path, index=False)
     print(f"Results saved  → {results_path}", flush=True)
 
-    md = _build_metrics_md(final_df, csv_path)
-    with open(metrics_path, "w") as f:
+    md = _build_metrics_md(final_df, csv_path, temperature)
+    # utf-8: the vote summaries contain "→", which Windows' default encoding cannot write.
+    with open(metrics_path, "w", encoding="utf-8") as f:
         f.write(md)
     print(f"Metrics saved  → {metrics_path}", flush=True)
 
@@ -314,5 +333,24 @@ if __name__ == "__main__":
         default=20,
         help="Number of reviews to process concurrently (default: 20).",
     )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=0.0,
+        help="Sampling temperature for all five calls (default: 0, the original exp-05).",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Process only the first n reviews (pilot run).",
+    )
     args = parser.parse_args()
-    run(args.csv_path, env_file=args.env_file, concurrency=args.concurrency)
+    if args.temperature < 0 or args.temperature > 2:
+        parser.error("--temperature must be between 0 and 2")
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be positive")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    run(args.csv_path, env_file=args.env_file, concurrency=args.concurrency,
+        temperature=args.temperature, limit=args.limit)
