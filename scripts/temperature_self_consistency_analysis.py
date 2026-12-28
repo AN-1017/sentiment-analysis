@@ -92,6 +92,10 @@ def main():
     temp = m.group(1) if m else "?"
     n = len(run)
     pilot = n < FULL_N
+    n_err = int((run["final_sentiment"].astype(str).str.strip() == "error").sum())
+    if n_err:
+        sys.exit(f"{n_err:,} reviews failed in this run (final_sentiment == 'error'). Re-run them first:\n"
+                 f"    python scripts/retry_failed_self_consistency.py {path}")
 
     ref01b = pd.read_csv(BASE / EXPERIMENTS["exp-01b"][0]).head(n)
     ref05 = pd.read_csv(BASE / EXPERIMENTS["exp-05"][0]).head(n)
